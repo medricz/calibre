@@ -630,6 +630,12 @@ class TestStyles(BaseTest):
         for prop in ('<w:rtl/>', '<w:cs/>'):
             self.assertEqual(resolve(rpr + prop), (False, True, 20, 'Complex'))
         self.assertEqual(resolve('<w:rFonts w:ascii="Latin"/><w:bCs/><w:sz w:val="20"/><w:rtl/>'), (True, False, 10, 'Latin'))
+        # The numbers of lists need both values of the paragraph mark, but its embedded font is chosen like that of a run
+        styles.fonts.used.clear()
+        mark = '<w:rPr><w:rFonts w:ascii="Latin"/><w:b/><w:iCs/><w:rtl/></w:rPr>'
+        style = styles.resolve_run(etree.fromstring(f'<w:pPr xmlns:w="{w}">{mark}</w:pPr>'))
+        self.assertEqual((style.b, style.bCs, style.i, style.iCs), (True, False, False, True))
+        self.assertEqual(styles.fonts.used, {('Latin', 'Italic')})
 
         fonts = '<a:latin typeface="Minor"/><a:cs typeface="{}"/><a:font script="Arab" typeface="Naskh"/><a:font script="Hebr" typeface="David"/>'
         for cs, lang, expected in (
@@ -670,7 +676,7 @@ class TestStyles(BaseTest):
         self.assertEqual(styles.body_font_size, '16pt')
 
     def list_to_html(
-        self, lvl_text: str, directions: str, suffix: str = 'tab', content: str = '<w:t>item</w:t>', justification: str = 'left'
+        self, lvl_text: str, directions: str, suffix: str = 'tab', content: str = '<w:t>item</w:t>', justification: str = 'left', rpr: str = '', mark: str = ''
     ) -> etree._Element:
         "Convert a list with one item per character in directions, r for right-to-left and l for left-to-right"
         w = self.namespace.namespaces['w']
@@ -678,12 +684,10 @@ class TestStyles(BaseTest):
             f'<w:numbering xmlns:w="{w}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>'
             f'<w:numFmt w:val="decimal"/><w:suff w:val="{suffix}"/><w:lvlText w:val="{lvl_text}"/>'
             f'<w:lvlJc w:val="{justification}"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
-            '</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
+            f'<w:rPr><w:rFonts w:hint="default"/>{rpr}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
         )
-        body = ''.join(
-            f'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{"<w:bidi/>" if d == "r" else ""}</w:pPr><w:r>{content}</w:r></w:p>'
-            for d in directions
-        )
+        num_pr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+        body = ''.join(f'<w:p><w:pPr>{num_pr}{"<w:bidi/>" if d == "r" else ""}<w:rPr>{mark}</w:rPr></w:pPr><w:r>{content}</w:r></w:p>' for d in directions)
         rel = f'<Relationship Id="rId2" Type="{self.namespace.names["NUMBERING"]}" Target="numbering.xml"/>'
         return self.docx_to_html(body, rel, {'word/numbering.xml': numbering.encode()})
 
@@ -706,6 +710,25 @@ class TestStyles(BaseTest):
         self.assertEqual(items('l', 'nothing'), [(None, style, '1)')])
         # The label must not be forced to the left of the text
         self.assertIsNone(self.list_to_html('%1)', 'r').xpath('//body/div/div/span[1]')[0].get('dir'))
+
+    def test_list_label_formatting(self) -> None:
+        def css(rpr: str = '', mark: str = '', direction: str = 'l') -> str:
+            label = self.list_to_html('%1)', direction, rpr=rpr, mark=mark).xpath('//body/div/div/span[1]')[0]
+            cls = label.get('class')
+            return ' '.join(self.output_css.partition(f'.{cls} {{')[2].partition('}')[0].split()) if cls else ''
+
+        self.assertEqual(css(), '')
+        self.assertEqual(css(rpr='<w:b/>'), 'font-weight: bold')
+        self.assertEqual(css(mark='<w:b/>'), 'font-weight: bold')
+        self.assertEqual(css(mark='<w:i/>'), 'font-style: italic')
+        self.assertEqual(css(rpr='<w:b w:val="0"/>', mark='<w:b/>'), '')
+        # Right-to-left paragraphs use separate settings, whatever the direction of the paragraph mark
+        self.assertEqual(css(mark='<w:bCs/><w:rtl/>'), '')
+        self.assertEqual(css(mark='<w:b/><w:rtl/>'), 'font-weight: bold')
+        self.assertIn('font-weight: bold', css(mark='<w:bCs/>', direction='r'))
+        self.assertIn('font-style: italic', css(rpr='<w:iCs/>', direction='r'))
+        self.assertNotIn('font-weight', css(mark='<w:b/><w:rtl w:val="0"/>', direction='r'))
+        self.assertNotIn('font-weight', css(rpr='<w:b/>', direction='r'))
 
     def test_list_label_justification(self) -> None:
         def item(justification: str, direction: str = 'l', suffix: str = 'tab') -> tuple[str, str, str]:

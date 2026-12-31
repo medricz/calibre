@@ -367,10 +367,11 @@ class Styles:
             for attr in ans.all_properties:
                 setattr(ans, attr, self.run_val(parent_styles, direct_formatting, attr))
 
+            b, i = ans.b, ans.i
             if ans.rtl is True or ans.cs is True:
                 # Word uses only the complex script formatting for these runs. Unlike Word, fall back
                 # to the normal size and font, for files that specify no complex script ones.
-                ans.b, ans.i = ans.bCs, ans.iCs
+                b, i = ans.bCs, ans.iCs
                 if ans.cs_font_size is not inherit:
                     ans.font_size = ans.cs_font_size
                 if ans.cs_font_family is not inherit:
@@ -379,7 +380,11 @@ class Styles:
             if ans.font_family is not inherit:
                 ff = self.theme.resolve_font_family(cast('str', ans.font_family))  # not inherit, so str
                 # toggle properties are always resolved to bool by run_val()
-                ans.font_family = self.fonts.family_for(ff, cast('bool', ans.b), cast('bool', ans.i))
+                ans.font_family = self.fonts.family_for(ff, cast('bool', b), cast('bool', i))
+
+            # The numbers of list items need all settings of the paragraph mark, see Level.char_css()
+            if not self.namespace.is_tag(r, 'w:pPr'):
+                ans.b, ans.i = b, i
 
         return ans
 

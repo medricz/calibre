@@ -221,14 +221,16 @@ class Level:
                     ans['list-style-image'] = f'url("images/{fname}")'
         return ans
 
-    def char_css(self) -> dict[str, str]:
-        character_style = self.character_style
-        if character_style is None:
-            return {}
-        try:
-            css = character_style.css
-        except AttributeError:
-            css = {}
+    def char_css(self, paragraph_mark: RunStyle, rtl: bool) -> dict[str, str]:
+        # Word gets anything not set for the list level from the paragraph mark
+        style = RunStyle(self.namespace)
+        style.b, style.i = paragraph_mark.b, paragraph_mark.i
+        style.bCs, style.iCs = paragraph_mark.bCs, paragraph_mark.iCs
+        if self.character_style is not None:
+            style.update(self.character_style)
+        if rtl:  # Word uses separate settings in right-to-left paragraphs
+            style.b, style.i = style.bCs, style.iCs
+        css = style.css
         css.pop('font-family', None)
         return css
 
@@ -467,8 +469,6 @@ class Numbering:
             wrap = (DIV if has_template else OL if lvl.is_numbered else UL)('\n\t')
             if not has_template:
                 wrap.set('class', styles.register(lvl.css(images, self.pic_map, self.rid_map), 'list'))
-            ccss = lvl.char_css()
-            ccss_class = styles.register(ccss, 'bullet') if ccss else ''
             # Without this, list items are aligned according to the direction of the list, not their own
             if start.get('dir') == 'rtl':
                 wrap.set('dir', 'rtl')
@@ -479,8 +479,11 @@ class Numbering:
                 child.tail = '\n\t'
                 if has_template:
                     label = SPAN(cast('str', child.get('list-template')))  # has_template is True
-                    if ccss_class:
-                        label.set('class', ccss_class)
+                    pPr = self.namespace.XPath('./w:pPr')(object_map[child])
+                    paragraph_mark = styles.resolve_run(pPr[0]) if pPr else RunStyle(self.namespace)
+                    ccss = lvl.char_css(paragraph_mark, child.get('dir') == 'rtl')
+                    if ccss:
+                        label.set('class', styles.register(ccss, 'bullet'))
                     label.tail, child.text = child.text, None
                     position_label(label, child, lvl, styles.para_cache[object_map[child]])
                     if child.get('dir') == 'rtl':
