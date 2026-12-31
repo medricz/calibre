@@ -24,10 +24,10 @@ if TYPE_CHECKING:
 
 border_style_map = {
     'single': 'solid',
-    'double-thickness-border': 'double',
-    'shadowed-border': 'outset',
-    'double-border': 'double',
-    'dotted-border': 'dotted',
+    'double-thickness': 'solid',
+    'shadowed': 'solid',
+    'double': 'double',
+    'dotted': 'dotted',
     'dashed': 'dashed',
     'hairline': 'solid',
     'inset': 'inset',
@@ -289,12 +289,17 @@ class RTFInput(InputFormatPlugin):
         for elem in doc.xpath(r'//*[local-name()="cell"]'):
             style = ['border-style: hidden', 'border-width: 1px', 'border-color: black']
             for x in ('bottom', 'top', 'left', 'right'):
+                cbs = ''
                 bs = elem.get(f'border-cell-{x}-style', None)
                 if bs:
                     cbs = border_style_map.get(bs, 'solid')
                     style.append(f'border-{x}-style: {cbs}')
                 bw = elem.get(f'border-cell-{x}-line-width', None)
                 if bw:
+                    if cbs == 'double':
+                        # RTF has the width of one line, CSS that of both and the space
+                        # between them. Below 3px they are drawn as one line.
+                        bw = max(3 * float(bw), 2.25)
                     style.append(f'border-{x}-width: {bw}pt')
                 bc = elem.get(f'border-cell-{x}-color', None)
                 if bc:
@@ -795,9 +800,35 @@ def find_tests() -> unittest.TestSuite:
             # a row definition after the cells replaces the one before them
             after = '\\trowd' + three + '\\pard\\intbl a\\cell b\\cell {\\trowd\\cellx2000\\cellx3000\\row}'
             self.assertEqual(self.spans(after + row(three, 'c', 'd', 'e'))[0], [('a', '2', None), ('b', None, None)])
+            # LibreOffice ends the paragraph before the definition of the next row
+            before = row(three, 'a', 'b', 'c') + '\\pard ' + row('\\cellx2000\\cellx3000', 'd', 'e')
+            self.assertEqual(self.spans(before)[1], [('d', '2', None), ('e', None, None)])
             # very small differences in position are not separate columns
             uneven = row('\\cellx1000\\cellx2000', 'a', 'b') + row('\\cellx1010\\cellx2000', 'c', 'd')
             self.assertEqual(self.spans(uneven), [[('a', None, None), ('b', None, None)], [('c', None, None), ('d', None, None)]])
+
+        def test_table_cell_borders(self) -> None:
+            def borders(body: str) -> list[list[str | None]]:
+                root = self.body_of(body)
+                return [[cell.get('border-cell-left-style') for cell in row.xpath('./*[local-name()="cell"]')] for row in root.xpath('//*[local-name()="row"]')]
+
+            row_def = '\\trowd\\clbrdrl\\brdrs\\brdrw10\\cellx1000\\clbrdrl\\brdrdot\\brdrw10\\cellx2000\\cellx3000'
+            cells = '\\pard\\intbl a\\cell b\\cell c\\cell'
+            styles = ['single', 'dotted', None]
+            # Word does not repeat the definition of rows with the same layout
+            self.assertEqual(borders(f'{row_def}{cells}\\row {cells}\\row {cells}\\row \\pard x'), [styles] * 3)
+            # empty cells
+            self.assertEqual(borders(f'{row_def}\\pard\\intbl\\cell\\cell c\\cell\\row \\pard x'), [styles])
+            # LibreOffice ends the paragraph before the definition of the next
+            # row and Word repeats the definition at the end of the row
+            other = '\\trowd\\clbrdrl\\brdrdb\\brdrw10\\cellx1000\\cellx2000\\cellx3000'
+            for second in (f'\\pard {other}{cells}\\row', f'{cells}{{{other}\\row}}'):
+                self.assertEqual(borders(f'{row_def}{cells}\\row {second}\\pard x'), [styles, ['double', None, None]], second)
+            css = RTFInput(None).convert_borders(self.body_of(f'{row_def}{cells}\\row \\pard x'))
+            self.assertEqual([re.findall(r'border-left-style: (\w+)', x) for x in css.values()], [['solid'], ['dotted'], []])
+            # room for both lines of a double border
+            css = RTFInput(None).convert_borders(self.body_of(f'{other}{cells}\\row \\pard x'))
+            self.assertIn('border-left-style: double;\nborder-left-width: 2.25pt', next(iter(css.values())))
 
         def test_rows_without_cells(self) -> None:
             empty = '\\trowd\\cellx2000\\row '

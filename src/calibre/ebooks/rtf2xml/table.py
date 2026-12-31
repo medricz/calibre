@@ -120,8 +120,13 @@ class Table:
         self.__table_data = []
         # just in case there is no table data
         self.__row_dict = {}
-        self.__cell_list = []
         self.__cell_widths = []
+        # The attributes of the cells in the current row definition, the last
+        # one is for the next cell
+        self.__cell_list: list[dict[str, str]] = [{}]
+        # The attributes of the cells in the current row and of all cells
+        self.__row_cells: list[dict[str, str]] = []
+        self.__all_cells: list[dict[str, str]] = []
         # The right edge and merge flags of every cell in the current row
         # definition
         self.__layout: list[str] = []
@@ -129,17 +134,21 @@ class Table:
 
     def __read_layout(self, line: str) -> None:
         """
-        Collect the cell positions of row definitions. This is independent of
-        the state, as a row can be (re)defined after its cells, in which case
-        the last definition is the one that applies.
+        Collect the positions and borders of the cells in row definitions. This
+        is independent of the state, as a row can be (re)defined after its
+        cells, in which case the last definition is the one that applies.
         """
         if self.__token_info == 'cw<tb<row-def___':
             self.__layout, self.__merge_flags = [], ''
+            self.__cell_list = [{}]
         elif self.__token_info in MERGE_FLAGS:
             self.__merge_flags += MERGE_FLAGS[self.__token_info]
         elif self.__token_info == 'cw<tb<cell-posit':
             self.__layout.append(f'{line[20:-1]}:{self.__merge_flags}')
             self.__merge_flags = ''
+            self.__cell_list.append({})
+        elif line.startswith('cw<bd<bor-cel'):
+            self.__cell_list[-1].update(border_parse.BorderParse().parse_border(line))
 
     def __in_table_func(self, line: str) -> None:
         """
@@ -218,8 +227,6 @@ class Table:
         self.__state.append('in_row_def')
         self.__last_cell_position = 0
         self.__row_dict = {}
-        self.__cell_list = []
-        self.__cell_list.append({})
         self.__cell_widths = []
 
     def __start_table_func(self, line: str) -> None:
@@ -261,15 +268,12 @@ class Table:
             nothing
         Logic:
             change the state.
-            get rid of the last {} in the cell list
             figure out the number of cells based on the self.__row_dict[widths]
             ('122, 122')
         """
         if len(self.__state) > 0:
             if self.__state[-1] == 'in_row_def':
                 self.__state.pop()
-        # added [{]] at the *end* of each /cell. Get rid of extra one
-        self.__cell_list.pop()
         widths = self.__row_dict.get('widths')
         if widths:
             width_list = widths.split(',')
@@ -330,26 +334,15 @@ class Table:
                    1. row borders.
                    2. cell borders for all cells in the row.
                    3. cell positions for all cells in the row.
-                Put all information about row borders into a row dictionary.
-                Put all information about cell borders into into the dictionary in
-                the last item in the cell list. ([{border:something, width:something},
-                        {border:something, width:something}])
+                Put all information about row borders into a row dictionary. The
+                cell borders are handled in __read_layout.
         cw<bd<bor-t-r-to<nu<bdr-hair__|bdr-li-wid:0.50
         """
         if line[3:5] == 'bd':
             border_obj = border_parse.BorderParse()
             the_dict = border_obj.parse_border(line)
-            keys = the_dict.keys()
-            # border-cell-top-hairline
-            in_cell = 0
-            for key in keys:
-                if key[0:11] == 'border-cell':
-                    in_cell = 1
-            for key in keys:
-                if in_cell:
-                    self.__cell_list[-1][key] = the_dict[key]
-                else:
-                    self.__row_dict[key] = the_dict[key]
+            if not line.startswith('cw<bd<bor-cel'):
+                self.__row_dict.update(the_dict)
         # cw<tb<cell-posit<nu<216.00
         elif self.__token_info == 'cw<tb<cell-posit':
             self.__found_cell_position(line)
@@ -367,27 +360,20 @@ class Table:
         Returns:
             nothing
         Logic:
-            Append 'in_cell' for states
-            If the self.__cell list containst dictionaries, get the last dictionary.
-            Write value => attributes for key=> value
-            pop the self.__cell_list.
-            Otherwise, print out a cell tag.
+            Append 'in_cell' for states and start the cell
         """
         self.__state.append('in_cell')
-        # self.__cell_list = []
-        if len(self.__cell_list) > 0:
-            self.__write_obj.write('mi<tg<open-att__<cell')
-            # cell_dict = self.__cell_list[-1]
-            cell_dict = self.__cell_list[0]
-            keys = cell_dict.keys()
-            for key in keys:
-                self.__write_obj.write(f'<{key}>{cell_dict[key]}')
-            self.__write_obj.write('\n')
-            # self.__cell_list.pop()
-            self.__cell_list.pop(0)
-            # self.__cell_list = self.__cell_list[1:]
-        else:
-            self.__write_obj.write('mi<tg<open______<cell\n')
+        self.__write_cell('open')
+
+    def __write_cell(self, tag: str) -> None:
+        """
+        Write a marker for a cell, which is replaced by its tag in __write_cell_tags,
+        as its attributes are only known at the end of the row.
+        """
+        self.__write_obj.write(f'mi<mk<cell-{tag:_<5}\n')
+        attributes: dict[str, str] = {}
+        self.__row_cells.append(attributes)
+        self.__all_cells.append(attributes)
         self.__cells_in_table += 1
         self.__cells_in_row += 1
 
@@ -408,6 +394,7 @@ class Table:
             self.__write_obj.write(f'<{key}>{self.__row_dict[key]}')
         self.__write_obj.write('\n')
         self.__cells_in_row = 0
+        self.__row_cells = []
         self.__rows_in_table += 1
 
     def __found_cell_position(self, line: str) -> None:
@@ -437,8 +424,6 @@ class Table:
             self.__row_dict['widths'] += f', {width!s}'
         else:
             self.__row_dict['widths'] = str(width)
-        self.__cell_list[-1]['width'] = width
-        self.__cell_list.append({})
         self.__cell_widths.append(width)
 
     def __in_cell_func(self, line: str) -> None:
@@ -518,6 +503,8 @@ class Table:
             return
         if len(self.__state) > 1 and self.__state[-1] == 'in_row':
             self.__state.pop()
+            for cell, attributes in zip(self.__row_cells, self.__cell_list):
+                cell.update(attributes)
             if self.__layout:
                 self.__write_obj.write(f'mi<tg<empty-att_<row-layout<cells>{";".join(self.__layout)}\n')
             self.__write_obj.write('mi<tg<close_____<row\n')
@@ -534,20 +521,9 @@ class Table:
         Returns:
             nothing
         Logic:
-            Write an empty tag with attributes if there are attributes.
-            Otherwise, written an empty tag with cell as element.
+            Write an empty cell.
         """
-        if len(self.__cell_list) > 0:
-            self.__write_obj.write('mi<tg<empty-att_<cell')
-            cell_dict = self.__cell_list[-1]
-            keys = cell_dict.keys()
-            for key in keys:
-                self.__write_obj.write(f'<{key}>{cell_dict[key]}')
-            self.__write_obj.write('\n')
-        else:
-            self.__write_obj.write('mi<tg<empty_____<cell\n')
-        self.__cells_in_table += 1
-        self.__cells_in_row += 1
+        self.__write_cell('empty')
 
     def __mode[T](self, the_list: list[T]) -> T | str:
         """
@@ -567,6 +543,17 @@ class Table:
                 mode = item
                 max = num_of_values
         return mode
+
+    def __write_cell_tags(self) -> None:
+        tags = {'mi<mk<cell-open_\n': 'open', 'mi<mk<cell-empty\n': 'empty'}
+        cells = iter(self.__all_cells)
+        with open_for_read(self.__write_to) as read_obj, open_for_write(self.__file) as write_obj:
+            for line in read_obj:
+                if tag := tags.get(line):
+                    attributes = ''.join(f'<{k}>{v}' for k, v in next(cells).items())
+                    tag += '-att' if attributes else ''
+                    line = f'mi<tg<{tag:_<10}<cell{attributes}\n'
+                write_obj.write(line)
 
     def make_table(self) -> list[dict[str, int | str]]:
         """
@@ -596,9 +583,8 @@ class Table:
             action(line)
         read_obj.close()
         self.__write_obj.close()
-        copy_obj = copy.Copy(bug_handler=self.__bug_handler)
+        self.__write_cell_tags()
         if self.__copy:
-            copy_obj.copy_file(self.__write_to, 'table.data')
-        copy_obj.rename(self.__write_to, self.__file)
+            copy.Copy(bug_handler=self.__bug_handler).copy_file(self.__file, 'table.data')
         os.remove(self.__write_to)
         return self.__table_data

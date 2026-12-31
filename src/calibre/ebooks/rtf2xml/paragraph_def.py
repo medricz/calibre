@@ -352,6 +352,9 @@ class ParagraphDef:
         elif line[0:2] != 'cw':
             self.__write_obj.write(line)
             self.__state = 'after_para_def'
+        elif line.startswith(('cw<bd<bor-cel', 'cw<bd<bor-t-r')) or (line.startswith('cw<tb') and self.__token_info != 'cw<tb<in-table__'):
+            # The definition of a table row, it is not part of the paragraph
+            self.__write_obj.write(line)
         elif line[0:5] == 'cw<bd':
             self.__parse_border(line)
         else:
