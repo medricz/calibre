@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from lxml.etree import _Element
     from lxml.html import HtmlElement
 
+    from calibre.ebooks.docx.block_styles import Inherit
     from calibre.ebooks.docx.images import Images
     from calibre.ebooks.docx.names import DOCXNamespace
     from calibre.ebooks.docx.styles import Styles
@@ -217,15 +218,24 @@ class Level:
                     ans['list-style-image'] = f'url("images/{fname}")'
         return ans
 
-    def char_css(self) -> dict[str, str]:
-        character_style = self.character_style
-        if character_style is None:
-            return {}
-        try:
-            css = character_style.css
-        except AttributeError:
-            css = {}
+    def char_css(self, paragraph_mark: RunStyle, rtl: bool = False) -> dict[str, str]:
+        style = self.character_style or RunStyle(self.namespace)
+        css = dict(style.css)
         css.pop('font-family', None)
+
+        def val(prop: str) -> bool | Inherit:
+            # Word gets anything not set for the list level from the paragraph mark
+            ans = getattr(style, prop)
+            return getattr(paragraph_mark, prop) if ans is inherit else ans
+
+        # Right-to-left text has its own bold and italic settings
+        if (is_rtl := val('rtl')) is not inherit:
+            rtl = is_rtl is True
+        suffix = 'Cs' if rtl or val('cs') is True else ''
+        for prop, name, value in (('b', 'font-weight', 'bold'), ('i', 'font-style', 'italic')):
+            css.pop(name, None)
+            if val(prop + suffix) is True:
+                css[name] = value
         return css
 
 
@@ -448,8 +458,6 @@ class Numbering:
             wrap = (DIV if has_template else OL if lvl.is_numbered else UL)('\n\t')
             if not has_template:
                 wrap.set('class', styles.register(lvl.css(images, self.pic_map, self.rid_map), 'list'))
-            ccss = lvl.char_css()
-            ccss_class = styles.register(ccss, 'bullet') if ccss else ''
             # Without this, list items are aligned according to the direction of the list, not their own
             if start.get('dir') == 'rtl':
                 wrap.set('dir', 'rtl')
@@ -460,8 +468,10 @@ class Numbering:
                 child.tail = '\n\t'
                 if has_template:
                     label = SPAN(cast('str', child.get('list-template')))  # has_template is True
-                    if ccss_class:
-                        label.set('class', ccss_class)
+                    pPr = self.namespace.XPath('./w:pPr')(object_map[child])
+                    ccss = lvl.char_css(styles.resolve_run(pPr[0]) if pPr else RunStyle(self.namespace), child.get('dir') == 'rtl')
+                    if ccss:
+                        label.set('class', styles.register(ccss, 'bullet'))
                     label.tail, child.text = child.text, None
                     position_label(label, child, lvl, styles.para_cache[object_map[child]])
                     if child.get('dir') == 'rtl':

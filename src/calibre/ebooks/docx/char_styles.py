@@ -414,7 +414,7 @@ class RunStyle:
             if self.highlight is not inherit and self.highlight != 'transparent':
                 c['background-color'] = self.highlight
 
-            if self.b:
+            if self.b is True:
                 c['font-weight'] = 'bold'
 
             if self.font_family is not inherit:

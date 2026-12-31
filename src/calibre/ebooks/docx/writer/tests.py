@@ -608,7 +608,7 @@ class TestStyles(BaseTest):
         self.assertEqual((style.margin_left, style.margin_right), ('36pt', '12pt'))
 
     def list_to_html(
-        self, lvl_text: str, directions: str, suffix: str = 'tab', content: str = '<w:t>item</w:t>', justification: str = 'left'
+        self, lvl_text: str, directions: str, suffix: str = 'tab', content: str = '<w:t>item</w:t>', justification: str = 'left', rpr: str = '', mark: str = ''
     ) -> etree._Element:
         "Convert a list with one item per character in directions, r for right-to-left and l for left-to-right"
         w = self.namespace.namespaces['w']
@@ -616,12 +616,10 @@ class TestStyles(BaseTest):
             f'<w:numbering xmlns:w="{w}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>'
             f'<w:numFmt w:val="decimal"/><w:suff w:val="{suffix}"/><w:lvlText w:val="{lvl_text}"/>'
             f'<w:lvlJc w:val="{justification}"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
-            '</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
+            f'<w:rPr><w:rFonts w:hint="default"/>{rpr}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
         )
-        body = ''.join(
-            f'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{"<w:bidi/>" if d == "r" else ""}</w:pPr><w:r>{content}</w:r></w:p>'
-            for d in directions
-        )
+        num_pr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+        body = ''.join(f'<w:p><w:pPr>{num_pr}{"<w:bidi/>" if d == "r" else ""}<w:rPr>{mark}</w:rPr></w:pPr><w:r>{content}</w:r></w:p>' for d in directions)
         rel = f'<Relationship Id="rId2" Type="{self.namespace.names["NUMBERING"]}" Target="numbering.xml"/>'
         return self.docx_to_html(body, rel, {'word/numbering.xml': numbering.encode()})
 
@@ -644,6 +642,25 @@ class TestStyles(BaseTest):
         self.assertEqual(items('l', 'nothing'), [(None, style, '1)')])
         # The label must not be forced to the left of the text
         self.assertIsNone(self.list_to_html('%1)', 'r').xpath('//body/div/div/span[1]')[0].get('dir'))
+
+    def test_list_label_formatting(self) -> None:
+        def css(rpr: str = '', mark: str = '', direction: str = 'l') -> str:
+            label = self.list_to_html('%1)', direction, rpr=rpr, mark=mark).xpath('//body/div/div/span[1]')[0]
+            cls = label.get('class')
+            return ' '.join(self.output_css.partition(f'.{cls} {{')[2].partition('}')[0].split()) if cls else ''
+
+        self.assertEqual(css(), '')
+        self.assertEqual(css(rpr='<w:b/>'), 'font-weight: bold')
+        self.assertEqual(css(mark='<w:b/>'), 'font-weight: bold')
+        self.assertEqual(css(mark='<w:i/>'), 'font-style: italic')
+        self.assertEqual(css(rpr='<w:b w:val="0"/>', mark='<w:b/>'), '')
+        # Right-to-left text has its own settings
+        self.assertEqual(css(mark='<w:bCs/><w:rtl/>'), 'font-weight: bold')
+        self.assertEqual(css(rpr='<w:iCs/>', mark='<w:rtl/>'), 'font-style: italic')
+        self.assertEqual(css(rpr='<w:b/>', mark='<w:rtl/>'), '')
+        self.assertEqual(css(mark='<w:bCs/>'), '')
+        self.assertIn('font-weight: bold', css(mark='<w:bCs/>', direction='r'))
+        self.assertNotIn('font-weight', css(mark='<w:b/>', direction='r'))
 
     def test_list_label_justification(self) -> None:
         def item(justification: str, direction: str = 'l', suffix: str = 'tab') -> tuple[str, str, str]:
