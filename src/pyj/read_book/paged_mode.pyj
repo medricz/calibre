@@ -672,6 +672,9 @@ def current_cfi():
                         xidx += 1
                         xs = [xa] if xa is xb else [xb, xa]
                         for curx in xs:
+                            if scroll_viewport.rtl and scroll_viewport.horizontal_writing_mode:
+                                # columns start at the right edge
+                                curx = scroll_viewport.width() - curx
                             cfi = cfi_at_point(curx, cury)
                             if cfi:
                                 # print('Viewport cfi:', cfi)
