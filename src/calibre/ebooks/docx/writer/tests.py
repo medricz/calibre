@@ -608,14 +608,20 @@ class TestStyles(BaseTest):
         self.assertEqual((style.margin_left, style.margin_right), ('36pt', '12pt'))
 
     def list_to_html(
-        self, lvl_text: str, directions: str, suffix: str = 'tab', content: str = '<w:t>item</w:t>', justification: str = 'left'
+        self,
+        lvl_text: str,
+        directions: str,
+        suffix: str = 'tab',
+        content: str = '<w:t>item</w:t>',
+        justification: str = 'left',
+        indent: str = 'w:left="720" w:hanging="360"',
     ) -> etree._Element:
         "Convert a list with one item per character in directions, r for right-to-left and l for left-to-right"
         w = self.namespace.namespaces['w']
         numbering = (
             f'<w:numbering xmlns:w="{w}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>'
             f'<w:numFmt w:val="decimal"/><w:suff w:val="{suffix}"/><w:lvlText w:val="{lvl_text}"/>'
-            f'<w:lvlJc w:val="{justification}"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>'
+            f'<w:lvlJc w:val="{justification}"/><w:pPr><w:ind {indent}/></w:pPr>'
             '</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>'
         )
         body = ''.join(
@@ -630,6 +636,23 @@ class TestStyles(BaseTest):
         self.assertEqual([(x.get('dir'), len(x)) for x in lists], [('rtl', 2), (None, 1), ('rtl', 1)])
         # Splitting the list must not restart the numbering
         self.assertEqual([x[0].get('value') for x in lists], [None, '3', '4'])
+
+    def test_list_marker_position(self) -> None:
+        def css(indent: str, direction: str = 'l', lvl_text: str = '%1.') -> str:
+            cls = self.list_to_html(lvl_text, direction, indent=indent).xpath('//li|//body/div/div')[0].get('class')
+            return ' '.join(self.output_css.partition(f'.{cls} {{')[2].partition('}')[0].split())
+
+        # Without space at the side of the text, the number must be in the first line
+        self.assertEqual(css('w:left="0"'), 'margin-left: 0pt; list-style-position: inside')
+        self.assertEqual(css('w:left="0" w:firstLine="0"'), 'margin-left: 0pt; list-style-position: inside')
+        self.assertEqual(css('w:left="0" w:firstLine="720"'), 'margin-left: 0pt; list-style-position: inside; text-indent: 36pt')
+        self.assertEqual(css('w:left="0" w:hanging="360"', 'r'), 'margin-right: 0pt; list-style-position: inside')
+        self.assertEqual(css('w:left="720" w:hanging="360"'), 'margin-left: 36pt')
+        self.assertEqual(css('w:left="720" w:hanging="360"', 'r'), 'margin-right: 36pt')
+        # Custom labels
+        self.assertEqual(css('w:left="0" w:hanging="360"', lvl_text='%1)'), 'margin-left: 0pt; text-indent: 0pt')
+        self.assertEqual(css('w:left="180" w:hanging="360"', 'r', '%1)'), 'margin-right: 9pt; text-indent: -9pt')
+        self.assertEqual(css('w:left="720" w:hanging="360"', lvl_text='%1)'), 'margin-left: 36pt; text-indent: -18pt')
 
     def test_custom_list_labels(self) -> None:
         def items(directions: str, suffix: str = 'tab') -> list[tuple[str | None, str, str]]:

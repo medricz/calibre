@@ -69,12 +69,27 @@ def position_label(label: HtmlElement, item: HtmlElement, lvl: Level, style: Par
             offset = min(hanging, position)
             width, gap = 2 * offset, hanging - offset
             css.append('text-align:center')
+        space = float(margin[:-2] or 0)
+        if space <= 0 or margin.endswith(unit):
+            # A label in the page margin would be cut off
+            first = max(first, -max(0, space))
         style.css['text-indent'] = f'{first - offset:.4g}{unit}'
         if width:
             css.append(f'min-width:{width:.4g}{unit}')
         if gap:
             css.append(f'margin-{end}:{gap:.4g}{unit}')
     label.set('style', '; '.join(css))
+
+
+def position_marker(item: HtmlElement, style: ParagraphStyle) -> None:
+    "Without space for it at the side of the text, make the number or bullet part of the first line"
+    text_indent = style.numbering_text_indent
+    first = float(text_indent[:-2]) if isinstance(text_indent, str) else 0
+    margin = style.css.get('margin-right' if item.get('dir') == 'rtl' else 'margin-left', '0pt')
+    if first >= 0 or float(margin[:-2]) <= 0:
+        style.css['list-style-position'] = 'inside'
+        if first > 0 and isinstance(text_indent, str):
+            style.css['text-indent'] = text_indent
 
 
 class Level:
@@ -468,6 +483,8 @@ class Numbering:
                         # Otherwise cleanup_markup() marks the label as left-to-right
                         label.set('dir', 'rtl')
                     child.insert(0, label)
+                else:
+                    position_marker(child, styles.para_cache[object_map[child]])
                 for attr in ('list-lvl', 'list-id', 'list-template'):
                     child.attrib.pop(attr, None)
                 val = int(cast('str', child.get('value')))  # set on all li elements above
