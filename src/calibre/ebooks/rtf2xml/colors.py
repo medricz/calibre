@@ -149,7 +149,7 @@ class Colors:
             hex_num = self.__figure_num(hex_num)
             if hex_num:
                 self.__write_obj.write(f'cw<ci<font-color<nu<{hex_num}\n')
-        elif self.__token_info in {'cw<tb<cell-bg-co', 'cw<tb<cell-fg-co'}:
+        elif self.__token_info in {'cw<tb<cell-bg-co', 'cw<tb<cell-fg-co', 'cw<pf<par-bg-col', 'cw<pf<par-fg-col'}:
             self.__write_obj.write(f'{self.__token_info}<nu<{self.__figure_num(int(line[20:-1]))}\n')
         elif line[0:5] == 'cw<bd':
             the_index = line.find('bdr-color_')

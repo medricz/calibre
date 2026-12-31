@@ -54,26 +54,29 @@ border_style_map = {
 }
 
 
-def cell_background(cell: _Element) -> list[str]:
-    """The background of a table cell and the color of the text in it that has no color of its own"""
+def background(elem: _Element) -> tuple[str, str] | None:
+    """
+    The background color of a table cell or paragraph, if any, and the color of
+    the text in it that has no color of its own
+    """
 
     def rgb(name: str, default: str) -> list[int]:
-        val = cell.get(name, '')
+        val = elem.get(name, '')
         if len(val) != 7:  # automatic, or an incomplete entry in the color table
             val = default
         return [int(val[i : i + 2], 16) for i in (1, 3, 5)]
 
-    percent = min(max(0, int(cell.get('shading', '0')) / 100), 100)
-    if not percent and len(cell.get('background-color', '')) != 7:
-        return []
+    percent = min(max(0, int(elem.get('shading', '0')) / 100), 100)
+    if not percent and len(elem.get('background-color', '')) != 7:
+        return None
     # shading is the percentage of the background covered by the pattern color
-    background, pattern = rgb('background-color', '#ffffff'), rgb('pattern-color', '#000000')
-    r, g, b = (round((p * percent + bg * (100 - percent)) / 100) for bg, p in zip(background, pattern))
+    colors = zip(rgb('background-color', '#ffffff'), rgb('pattern-color', '#000000'))
+    r, g, b = (round((p * percent + bg * (100 - percent)) / 100) for bg, p in colors)
     # like word processors, use white for automatic text on dark backgrounds, those
     # with a low relative luminance. The limit is the one of LibreOffice.
     red, green, blue = (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in (r / 255, g / 255, b / 255))
     color = 'white' if 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.345 else 'black'
-    return [f'background-color: #{r:02x}{g:02x}{b:02x}', f'color: {color}']
+    return f'#{r:02x}{g:02x}{b:02x}', color
 
 
 class RTFInput(InputFormatPlugin):
@@ -219,10 +222,13 @@ class RTFInput(InputFormatPlugin):
         font_size_classes = [f'span.fs{i} {{ font-size: {x}pt }}' for i, x in enumerate(ic.font_sizes)]
         color_classes = [f'span.col{i} {{ color: {x} }}' for i, x in enumerate(ic.colors) if x != 'false']
         css = textwrap.dedent('''
-        span.none {
-            text-decoration: none; font-weight: normal;
-            font-style: normal; font-variant: normal
-        }
+        h1, h2, h3, h4, h5, h6 { font-size: 1em; font-weight: inherit }
+
+        span.no-italics { font-style: normal }
+
+        span.no-bold { font-weight: normal }
+
+        span.no-small-caps { font-variant: normal }
 
         span.italics { font-style: italic }
 
@@ -330,7 +336,8 @@ class RTFInput(InputFormatPlugin):
                 bc = elem.get(f'border-cell-{x}-color', None)
                 if bc:
                     style.append(f'border-{x}-color: {bc}')
-            style += cell_background(elem)
+            if colors := background(elem):
+                style += [f'background-color: {colors[0]}', f'color: {colors[1]}']
             style = ';\n'.join(style)
             if style not in border_styles:
                 border_styles.append(style)
@@ -339,6 +346,25 @@ class RTFInput(InputFormatPlugin):
             style_map[cls] = style
             elem.set('class', cls)
         return style_map
+
+    def convert_automatic_colors(self, doc: _Element) -> None:
+        # Text with the automatic color in a colored paragraph or group
+        for elem in doc.xpath('//*[local-name()="inline" and @font-color="false"]'):
+            if color := elem.xpath('string(ancestor::*[@font-color][1]/@font-color[. != "false"])'):
+                colors = next(filter(None, map(background, elem.iterancestors())), None)
+                # without a background black is left out
+                if colors or color not in {'#000000', '0'}:
+                    elem.set('font-color', colors[1] if colors else 'black')
+
+    def convert_paragraph_backgrounds(self, doc: _Element) -> None:
+        for elem in doc.xpath(r'//*[local-name()="paragraph-definition" and (@background-color or @shading)]'):
+            if colors := background(elem):
+                elem.set('background-color', colors[0])
+                color = elem.get('font-color', 'false')
+                # black is only left out where the background can change
+                elem.set('font-color', {'false': colors[1], '#000000': 'black'}.get(color, color))
+            else:
+                elem.attrib.pop('background-color', None)
 
     def convert(self, stream: IO[bytes], options: Values, file_ext: str, log: Log, accelerators: dict[str, str]) -> str:
         from lxml import etree
@@ -372,6 +398,8 @@ class RTFInput(InputFormatPlugin):
         self.merge_cells(doc)
         form_lists(doc)
         border_styles = self.convert_borders(doc)
+        self.convert_automatic_colors(doc)
+        self.convert_paragraph_backgrounds(doc)
         for pict in doc.xpath('//rtf:pict[@num]', namespaces={'rtf': 'http://rtf2xml.sourceforge.net/'}):
             num = int(pict.get('num'))
             name = imap.get(num, None)
@@ -858,25 +886,62 @@ def find_tests() -> unittest.TestSuite:
             self.assertIn('border-left-style: double;\nborder-left-width: 2.25pt', next(iter(css.values())))
 
         def test_table_cell_backgrounds(self) -> None:
-            def backgrounds(*cells: str) -> list[list[str]]:
+            def backgrounds(*cells: str) -> list[tuple[str, str] | None]:
                 colors = '{\\colortbl;\\red0\\green0\\blue128;\\red255\\green255\\blue0;}'
                 row = ''.join(f'{x}\\cellx{i}000' for i, x in enumerate(cells, 1)) + '\\pard\\intbl' + ' a\\cell' * len(cells)
-                return [cell_background(x) for x in self.body_of(f'{colors}\\trowd{row}\\row \\pard x').xpath('//*[local-name()="cell"]')]
+                return [background(x) for x in self.body_of(f'{colors}\\trowd{row}\\row \\pard x').xpath('//*[local-name()="cell"]')]
 
-            def css(background: str, color: str) -> list[str]:
-                return [f'background-color: {background}', f'color: {color}']
-
-            self.assertEqual(backgrounds('\\clcbpat1', '', '\\clcbpat2'), [css('#000080', 'white'), [], css('#ffff00', 'black')])
+            self.assertEqual(backgrounds('\\clcbpat1', '', '\\clcbpat2'), [('#000080', 'white'), None, ('#ffff00', 'black')])
             # no color, a color that does not exist and no shading
-            self.assertEqual(backgrounds('\\clcbpat0', '\\clcbpat9', '\\clcfpat1\\clshdng0'), [[], [], []])
+            self.assertEqual(backgrounds('\\clcbpat0', '\\clcbpat9', '\\clcfpat1\\clshdng0'), [None, None, None])
             # an incomplete entry in the color table
             root = self.body_of('{\\colortbl;\\blue255;}\\trowd\\clcbpat1\\cellx1000\\pard\\intbl a\\cell\\row \\pard x')
-            self.assertEqual(cell_background(root.xpath('//*[local-name()="cell"]')[0]), [])
+            self.assertIsNone(background(root.xpath('//*[local-name()="cell"]')[0]))
             # shading with the automatic colors and with a pattern color
             self.assertEqual(
                 backgrounds('\\clshdng2000', '\\clcfpat1\\clshdng10000', '\\clcfpat1\\clcbpat2\\clshdng5000'),
-                [css('#cccccc', 'black'), css('#000080', 'white'), css('#808040', 'white')],
+                [('#cccccc', 'black'), ('#000080', 'white'), ('#808040', 'white')],
             )
+
+        def test_paragraph_formatting(self) -> None:
+            from optparse import Values
+
+            from calibre import CurrentDir
+            from calibre.ptempfile import TemporaryDirectory
+            from calibre.utils.logging import DevNull
+
+            def convert(body: str) -> tuple[str, str]:
+                with TemporaryDirectory() as tdir, CurrentDir(tdir):
+                    with open('a.rtf', 'w') as f:
+                        f.write('{\\rtf1\\ansi{\\colortbl;\\red200\\green0\\blue0;\\red0\\green0\\blue128;\\red0\\green0\\blue0;}' + body + '}')
+                    with open('a.rtf', 'rb') as stream:
+                        RTFInput(None).convert(stream, Values({'input_encoding': None, 'debug_pipeline': None}), 'rtf', DevNull(), {})
+                    with open('index.xhtml') as html, open('styles.css') as css:
+                        return html.read(), css.read()
+
+            # the formatting of styles is that of the paragraph, not repeated in its groups
+            html, css = convert('\\pard\\plain\\s1\\b\\fs40\\cf1 {\\i a}{\\b0 b}{\\plain c}\\par')
+            self.assertIn('div.s0001{font-size:20.00pt;color:#C80000;font-weight:bold;}', css)
+            self.assertIn('span.no-bold { font-weight: normal }', css)
+            self.assertNotIn('span.none', css)
+            for classes in ('none italics">a', 'none no-bold">b', 'none no-italics no-bold no-small-caps fs0 col0">c'):
+                self.assertIn(f'<span class="{classes}</span>', html)
+            self.assertIn('span.fs0 { font-size: 12.00pt }', css)
+            self.assertIn('span.col0 { color: black }', css)
+            # no, black and unknown colors
+            for color in (0, 3, 9):
+                self.assertNotIn('color', convert(f'\\pard\\plain\\cf{color} {{a}}{{\\cf0 b}}\\par')[1])
+            # background
+            self.assertIn('background-color:#000080;color:white;', convert('\\pard\\plain\\cbpat2 {a}\\par')[1])
+            self.assertIn('background-color:#C80000;color:black;'.lower(), convert('\\pard\\plain\\cbpat1\\cf3 {a}\\par')[1].lower())
+            # \pard only resets the paragraph, Word does not repeat the formatting of its characters
+            root = self.body_of('\\pard\\plain\\i\\fs20 {a\\par}\\pard\\qc {b\\par}{\\pard\\plain\\fs40 {c}\\par}\\pard {d\\par}\\pard\\plain e')
+            definitions = root.xpath('//*[local-name()="paragraph-definition"]')
+            self.assertEqual(
+                [(x.get('font-size'), x.get('italics')) for x in definitions], [('10.00', 'true')] * 2 + [('20.00', None), ('10.00', 'true'), (None, None)]
+            )
+            # list numbers have the size of the text
+            self.assertIn('<li style="font-size: 9.00pt">', convert('\\pard\\plain{\\listtext\\pard\\plain 1.}\\ls1\\fs20 {\\fs18 a}\\par')[0])
 
         def test_rows_without_cells(self) -> None:
             empty = '\\trowd\\cellx2000\\row '

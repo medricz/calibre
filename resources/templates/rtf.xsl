@@ -251,6 +251,22 @@
             <xsl:value-of select="@first-line-indent"/>
             <xsl:text>pt;</xsl:text>
         </xsl:if>
+        <xsl:if test="@font-size">
+            <xsl:text>font-size:</xsl:text>
+            <xsl:value-of select="@font-size"/>
+            <xsl:text>pt;</xsl:text>
+        </xsl:if>
+        <xsl:if test="@background-color">
+            <xsl:text>background-color:</xsl:text>
+            <xsl:value-of select="@background-color"/>
+            <xsl:text>;</xsl:text>
+        </xsl:if>
+        <!-- Black is the default, setting it would make text unreadable on dark pages -->
+        <xsl:if test="@font-color and @font-color != 'false' and @font-color != '#000000' and @font-color != '0'">
+            <xsl:text>color:</xsl:text>
+            <xsl:value-of select="@font-color"/>
+            <xsl:text>;</xsl:text>
+        </xsl:if>
         <xsl:if test="@bold='true'">
             <xsl:text>font-weight:</xsl:text>
             <xsl:value-of select="'bold'"/>
@@ -352,6 +368,11 @@
    <xsl:template match="rtf:item">
        <xsl:element name="li">
            <xsl:copy-of select="@value"/>
+           <!-- The number or bullet has the size of the text -->
+           <xsl:variable name="size" select="(.//rtf:para//text()[normalize-space() and not(ancestor::rtf:list-text)])[1]/ancestor::*[@font-size][1]/@font-size"/>
+           <xsl:if test="$size and rtf:paragraph-definition[1]/@font-size">
+               <xsl:attribute name="style">font-size: <xsl:value-of select="$size"/>pt</xsl:attribute>
+           </xsl:if>
            <xsl:apply-templates/>
        </xsl:element>
    </xsl:template>

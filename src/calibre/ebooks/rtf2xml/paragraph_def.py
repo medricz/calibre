@@ -18,6 +18,8 @@ from calibre.ptempfile import better_mktemp
 
 from . import open_for_read, open_for_write
 
+CHARACTER_FORMATS = frozenset(('font-size', 'font-color', 'bold', 'italics', 'small-caps'))
+
 
 class ParagraphDef:
     """
@@ -100,6 +102,9 @@ class ParagraphDef:
             'space-afte': 'space-after',
             'line-space': 'line-spacing',
             'default-ta': 'default-tab',
+            'par-bg-col': 'background-color',
+            'par-fg-col': 'pattern-color',
+            'par-shade_': 'shading',
             'align_____': 'align',
             'widow-cntr': 'widow-control',
             # stylesheet = > ss
@@ -365,6 +370,12 @@ class ParagraphDef:
                 token = self.__token_dict.get(line[6:16])
                 if token:
                     self.__att_val_dict[token] = line[20:-1]
+                if token in CHARACTER_FORMATS:
+                    self.__character_formats[-1][token] = line[20:-1]
+                elif self.__token_info == 'cw<ci<plain_____':
+                    self.__character_formats[-1].clear()
+                    for name in CHARACTER_FORMATS:
+                        self.__att_val_dict.pop(name, None)
 
     def __tab_stop_func(self, line: str) -> None:
         self.__att_val_dict['tabs'] += f'{self.__tab_type}:'
@@ -721,6 +732,8 @@ class ParagraphDef:
         self.__att_val_dict['tabs-decimal'] = ''
         self.__att_val_dict['tabs-bar'] = ''
         self.__att_val_dict['tabs'] = ''
+        # \pard does not reset the formatting of characters
+        self.__att_val_dict.update(self.__character_formats[-1])
 
     def make_paragraph_def(self) -> list[str]:
         """
@@ -735,6 +748,8 @@ class ParagraphDef:
         self.__initiate_values()
         read_obj = open_for_read(self.__file)
         self.__write_obj = open_for_write(self.__write_to)
+        # The formatting of characters set in paragraph definitions, for every open group
+        self.__character_formats: list[dict[str, str]] = [{}]
         line_to_read = 1
         while line_to_read:
             line_to_read = read_obj.readline()
@@ -744,6 +759,10 @@ class ParagraphDef:
                 # Footnotes are moved after the body. One must not be made into
                 # a table just because the last paragraph of the body is in one.
                 self.__att_val_dict.pop('in-table', None)
+            elif self.__token_info == 'ob<nu<open-brack':
+                self.__character_formats.append(self.__character_formats[-1].copy())
+            elif self.__token_info == 'cb<nu<clos-brack' and len(self.__character_formats) > 1:
+                self.__character_formats.pop()
             action = self.__state_dict.get(self.__state)
             if action is None:
                 sys.stderr.write('no no matching state in module sections.py\n')

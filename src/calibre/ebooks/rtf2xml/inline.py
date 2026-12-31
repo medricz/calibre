@@ -19,6 +19,16 @@ States.
 '''
 
 
+# The formatting that is reset by \plain
+PLAIN = {
+    'bold': 'false',
+    'italics': 'false',
+    'small-caps': 'false',
+    'font-size': '12.00',
+    'font-color': 'false',
+}
+
+
 class Inline:
     """
     Make inline tags within lists.
@@ -207,7 +217,11 @@ class Inline:
         char_info = line[6:16]
         char_value = line[20:-1]
         name = self.__char_dict.get(char_info)
-        if name:
+        if char_info == 'plain_____':
+            # Undo the formatting of the paragraph and the groups around this one
+            self.__inline_list[-1].update(PLAIN)
+            self.__inline_list[-1]['contains_inline'] = 1
+        elif name:
             self.__inline_list[-1]['contains_inline'] = 1
             self.__inline_list[-1][name] = char_value
             # if name == 'font-style':

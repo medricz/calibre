@@ -22,8 +22,12 @@ class InlineClass(etree.XSLTExtension):
     def execute(self, context: object, self_node: _Element, input_node: _Element, output_parent: _Element | None) -> None:
         classes = ['none']
         for x in self.FMTS:
-            if input_node.get(x, None) == 'true':
-                classes.append(x)
+            match input_node.get(x):
+                case 'true':
+                    classes.append(x)
+                case 'false':
+                    # set for the paragraph or the group around this one
+                    classes.append(f'no-{x}')
         # underlined is special
         if input_node.get('underlined', 'false') != 'false':
             classes.append('underlined')
