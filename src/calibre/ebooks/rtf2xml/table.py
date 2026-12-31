@@ -54,6 +54,13 @@ MERGE_FLAGS = {
     'cw<tb<cl-v-cont_': 'v',
 }
 
+# The control words for the background of cells
+SHADING = {
+    'cw<tb<cell-bg-co': 'background-color',
+    'cw<tb<cell-fg-co': 'pattern-color',
+    'cw<tb<cell-shade': 'shading',
+}
+
 
 class Table:
     """
@@ -134,9 +141,10 @@ class Table:
 
     def __read_layout(self, line: str) -> None:
         """
-        Collect the positions and borders of the cells in row definitions. This
-        is independent of the state, as a row can be (re)defined after its
-        cells, in which case the last definition is the one that applies.
+        Collect the positions, borders and backgrounds of the cells in row
+        definitions. This is independent of the state, as a row can be
+        (re)defined after its cells, in which case the last definition is the
+        one that applies.
         """
         if self.__token_info == 'cw<tb<row-def___':
             self.__layout, self.__merge_flags = [], ''
@@ -149,6 +157,8 @@ class Table:
             self.__cell_list.append({})
         elif line.startswith('cw<bd<bor-cel'):
             self.__cell_list[-1].update(border_parse.BorderParse().parse_border(line))
+        elif self.__token_info in SHADING:
+            self.__cell_list[-1][SHADING[self.__token_info]] = line[20:-1]
 
     def __in_table_func(self, line: str) -> None:
         """

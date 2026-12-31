@@ -54,6 +54,28 @@ border_style_map = {
 }
 
 
+def cell_background(cell: _Element) -> list[str]:
+    """The background of a table cell and the color of the text in it that has no color of its own"""
+
+    def rgb(name: str, default: str) -> list[int]:
+        val = cell.get(name, '')
+        if len(val) != 7:  # automatic, or an incomplete entry in the color table
+            val = default
+        return [int(val[i : i + 2], 16) for i in (1, 3, 5)]
+
+    percent = min(max(0, int(cell.get('shading', '0')) / 100), 100)
+    if not percent and len(cell.get('background-color', '')) != 7:
+        return []
+    # shading is the percentage of the background covered by the pattern color
+    background, pattern = rgb('background-color', '#ffffff'), rgb('pattern-color', '#000000')
+    r, g, b = (round((p * percent + bg * (100 - percent)) / 100) for bg, p in zip(background, pattern))
+    # like word processors, use white for automatic text on dark backgrounds, those
+    # with a low relative luminance. The limit is the one of LibreOffice.
+    red, green, blue = (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in (r / 255, g / 255, b / 255))
+    color = 'white' if 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.345 else 'black'
+    return [f'background-color: #{r:02x}{g:02x}{b:02x}', f'color: {color}']
+
+
 class RTFInput(InputFormatPlugin):
     name = 'RTF Input'
     author = 'Kovid Goyal'
@@ -308,6 +330,7 @@ class RTFInput(InputFormatPlugin):
                 bc = elem.get(f'border-cell-{x}-color', None)
                 if bc:
                     style.append(f'border-{x}-color: {bc}')
+            style += cell_background(elem)
             style = ';\n'.join(style)
             if style not in border_styles:
                 border_styles.append(style)
@@ -833,6 +856,27 @@ def find_tests() -> unittest.TestSuite:
             # room for both lines of a double border
             css = RTFInput(None).convert_borders(self.body_of(f'{other}{cells}\\row \\pard x'))
             self.assertIn('border-left-style: double;\nborder-left-width: 2.25pt', next(iter(css.values())))
+
+        def test_table_cell_backgrounds(self) -> None:
+            def backgrounds(*cells: str) -> list[list[str]]:
+                colors = '{\\colortbl;\\red0\\green0\\blue128;\\red255\\green255\\blue0;}'
+                row = ''.join(f'{x}\\cellx{i}000' for i, x in enumerate(cells, 1)) + '\\pard\\intbl' + ' a\\cell' * len(cells)
+                return [cell_background(x) for x in self.body_of(f'{colors}\\trowd{row}\\row \\pard x').xpath('//*[local-name()="cell"]')]
+
+            def css(background: str, color: str) -> list[str]:
+                return [f'background-color: {background}', f'color: {color}']
+
+            self.assertEqual(backgrounds('\\clcbpat1', '', '\\clcbpat2'), [css('#000080', 'white'), [], css('#ffff00', 'black')])
+            # no color, a color that does not exist and no shading
+            self.assertEqual(backgrounds('\\clcbpat0', '\\clcbpat9', '\\clcfpat1\\clshdng0'), [[], [], []])
+            # an incomplete entry in the color table
+            root = self.body_of('{\\colortbl;\\blue255;}\\trowd\\clcbpat1\\cellx1000\\pard\\intbl a\\cell\\row \\pard x')
+            self.assertEqual(cell_background(root.xpath('//*[local-name()="cell"]')[0]), [])
+            # shading with the automatic colors and with a pattern color
+            self.assertEqual(
+                backgrounds('\\clshdng2000', '\\clcfpat1\\clshdng10000', '\\clcfpat1\\clcbpat2\\clshdng5000'),
+                [css('#cccccc', 'black'), css('#000080', 'white'), css('#808040', 'white')],
+            )
 
         def test_rows_without_cells(self) -> None:
             empty = '\\trowd\\cellx2000\\row '
