@@ -212,6 +212,10 @@ class RTFInput(InputFormatPlugin):
 
         span.strike-through { text-decoration: line-through }
 
+        /* The placeholders from replace_wmf(), the only .jpg files, are often larger
+           than the image and must not make a table wider than the page */
+        td img[src$=".jpg"] { max-width: 100%; min-width: 8em }
+
         ''')
         css += '\n' + '\n'.join(font_size_classes)
         css += '\n' + '\n'.join(color_classes)
